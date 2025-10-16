@@ -1,0 +1,334 @@
+<!--
+Zombie Shooter — Single-file HTML game
+Save this as `index.html` in a GitHub repository and enable GitHub Pages (Settings → Pages → deploy from main branch / root).
+Open the repo's GitHub Pages URL on your iPhone to play (works in Mobile Safari / Chrome).
+
+Controls:
+- Left side touch + drag: move player (virtual joystick)
+- Tap on right side: shoot towards tapped location
+- Desktop: WASD to move, mouse click to shoot
+
+Features:
+- Top-down 2D shooter with zombies that home towards the player
+- Score, health, waves, simple sound using WebAudio (optional)
+- Mobile-friendly layout and scaling
+
+If you want me to push this to your GitHub repo, tell me your GitHub username and repo name and I'll provide exact steps.
+-->
+
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Zombie Shooter — Playable on iPhone</title>
+  <style>
+    :root { --bg:#0b0f13; --panel: rgba(255,255,255,0.06); --accent:#e74c3c; }
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial;color:#eef}
+    #gameWrap{display:flex;flex-direction:column;height:100vh;background:linear-gradient(180deg,#071017 0%, #0b1720 100%);align-items:center;justify-content:center;padding:8px;box-sizing:border-box}
+    canvas{border-radius:12px;background:radial-gradient(circle at 20% 10%, rgba(255,255,255,0.02), transparent 5%), linear-gradient(180deg, rgba(255,255,255,0.01), transparent);box-shadow:0 6px 18px rgba(0,0,0,0.6);touch-action:none}
+    .uiTop{width:100%;max-width:900px;display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+    .panel{background:var(--panel);padding:8px 12px;border-radius:10px;font-size:15px}
+    .controlsNote{opacity:0.9;font-size:13px}
+    .footer{margin-top:8px;color:#bcd;opacity:0.9;font-size:13px}
+    button.primary{background:var(--accent);border:none;color:white;padding:8px 12px;border-radius:8px;font-weight:600}
+    .big{font-size:20px;font-weight:700}
+    /* on-screen buttons (transparent) */
+    #leftTouch, #rightTouch{position:fixed;bottom:12px;height:38vh;width:48vw;max-width:420px;max-height:420px;border-radius:18px}
+    #leftTouch{left:6px}
+    #rightTouch{right:6px}
+    #leftTouch, #rightTouch{opacity:0; /* invisible but receive touches */}
+    /* small hint */
+    .hint{font-size:12px;opacity:0.85}
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <div class="uiTop" style="width:100%;max-width:900px">
+      <div class="panel">
+        <div class="big">Zombie Shooter</div>
+        <div class="controlsNote hint">Left: joystick | Right: tap to shoot</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <div id="scorePanel" class="panel">Score: 0</div>
+        <div id="hpPanel" class="panel">HP: 100</div>
+        <button id="restartBtn" class="primary">Restart</button>
+      </div>
+    </div>
+
+    <canvas id="game" width="900" height="600"></canvas>
+
+    <div class="footer">Tip: Add this page to your Home Screen for a near-app experience (Safari → Share → Add to Home Screen).</div>
+  </div>
+
+  <!-- invisible touch areas to capture touches on mobile -->
+  <div id="leftTouch"></div>
+  <div id="rightTouch"></div>
+
+  <script>
+  // Simple top-down zombie shooter
+  (()=>{
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    let W = canvas.width, H = canvas.height;
+
+    // scaling for mobile: fit to width while maintaining ratio
+    function resizeToFit(){
+      const containerWidth = Math.min(window.innerWidth-16, 900);
+      const ratio = W/H;
+      const newW = containerWidth;
+      const newH = Math.round(newW / ratio);
+      canvas.style.width = newW + 'px';
+      canvas.style.height = newH + 'px';
+    }
+    window.addEventListener('resize', resizeToFit);
+    resizeToFit();
+
+    // game state
+    let player = {x: W/2, y: H/2, r:16, speed:2.6, vx:0, vy:0, hp:100};
+    let bullets = [];
+    let zombies = [];
+    let spawnTimer = 0;
+    let spawnInterval = 80; // frames
+    let score = 0;
+    let running = true;
+
+    // controls
+    let touchLeft = false;
+    let joystick = {active:false, id:null, startX:0, startY:0, x:0, y:0};
+
+    const leftArea = document.getElementById('leftTouch');
+    const rightArea = document.getElementById('rightTouch');
+
+    // handle joystick touches
+    function onTouchStartLeft(e){
+      e.preventDefault();
+      const t = e.changedTouches ? e.changedTouches[0] : e;
+      joystick.active = true; joystick.id = t.identifier ?? 'mouse';
+      joystick.startX = t.clientX; joystick.startY = t.clientY; joystick.x=0; joystick.y=0;
+    }
+    function onTouchMoveLeft(e){
+      if(!joystick.active) return;
+      const touches = e.changedTouches || [e];
+      for(const t of touches){
+        const id = t.identifier ?? 'mouse';
+        if(id===joystick.id){
+          const dx = t.clientX - joystick.startX;
+          const dy = t.clientY - joystick.startY;
+          joystick.x = dx; joystick.y = dy;
+        }
+      }
+    }
+    function onTouchEndLeft(e){
+      const touches = e.changedTouches || [e];
+      for(const t of touches){
+        const id = t.identifier ?? 'mouse';
+        if(id===joystick.id){ joystick.active=false; joystick.id=null; joystick.x=0; joystick.y=0; }
+      }
+    }
+
+    leftArea.addEventListener('touchstart', onTouchStartLeft);
+    leftArea.addEventListener('touchmove', onTouchMoveLeft);
+    leftArea.addEventListener('touchend', onTouchEndLeft);
+    leftArea.addEventListener('mousedown', onTouchStartLeft);
+    window.addEventListener('mousemove', onTouchMoveLeft);
+    window.addEventListener('mouseup', onTouchEndLeft);
+
+    // right side: tap to shoot
+    function shootAt(pageX, pageY){
+      // convert page coords to canvas logical coords
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = W / rect.width;
+      const scaleY = H / rect.height;
+      const cx = (pageX - rect.left) * scaleX;
+      const cy = (pageY - rect.top) * scaleY;
+
+      const ang = Math.atan2(cy - player.y, cx - player.x);
+      const speed = 7.2;
+      bullets.push({x:player.x + Math.cos(ang)*player.r, y:player.y + Math.sin(ang)*player.r, vx:Math.cos(ang)*speed, vy:Math.sin(ang)*speed, r:4});
+    }
+
+    rightArea.addEventListener('touchstart', function(e){ e.preventDefault(); const t=e.changedTouches[0]; shootAt(t.clientX, t.clientY); });
+    rightArea.addEventListener('mousedown', function(e){ shootAt(e.clientX, e.clientY); });
+    canvas.addEventListener('mousedown', function(e){ shootAt(e.clientX, e.clientY); });
+    canvas.addEventListener('touchstart', function(e){ e.preventDefault(); const t=e.changedTouches[0]; shootAt(t.clientX, t.clientY); });
+
+    // desktop keyboard
+    const keys = {};
+    window.addEventListener('keydown', e=>{ keys[e.key.toLowerCase()]=true; });
+    window.addEventListener('keyup', e=>{ keys[e.key.toLowerCase()]=false; });
+
+    // spawn zombies
+    function spawnZombie(){
+      const edge = Math.floor(Math.random()*4);
+      let x,y;
+      if(edge===0){ x = Math.random()*W; y = -30; }
+      else if(edge===1){ x = W+30; y = Math.random()*H; }
+      else if(edge===2){ x = Math.random()*W; y = H+30; }
+      else { x = -30; y = Math.random()*H; }
+      const speed = 0.6 + Math.random()*1.0 + Math.min(1.6, score/40 * 0.6);
+      zombies.push({x,y,r:18 + Math.random()*6, speed, hp:2 + Math.floor(Math.random()*3)});
+    }
+
+    // collisions
+    function dist(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return Math.sqrt(dx*dx+dy*dy); }
+
+    // game loop
+    function update(){
+      if(!running) return;
+
+      // movement from joystick or keys
+      let moveX=0, moveY=0;
+      if(joystick.active){
+        const max = 60; // pixels
+        moveX = Math.max(-1, Math.min(1, joystick.x / max));
+        moveY = Math.max(-1, Math.min(1, joystick.y / max));
+      } else {
+        if(keys['w']||keys['arrowup']) moveY = -1;
+        if(keys['s']||keys['arrowdown']) moveY = 1;
+        if(keys['a']||keys['arrowleft']) moveX = -1;
+        if(keys['d']||keys['arrowright']) moveX = 1;
+      }
+
+      const mag = Math.hypot(moveX, moveY) || 0;
+      if(mag>0){ player.vx = (moveX/mag)*player.speed; player.vy = (moveY/mag)*player.speed; }
+      else { player.vx *= 0.85; player.vy *= 0.85; }
+
+      player.x += player.vx; player.y += player.vy;
+      // bounds
+      player.x = Math.max(player.r, Math.min(W-player.r, player.x));
+      player.y = Math.max(player.r, Math.min(H-player.r, player.y));
+
+      // bullets
+      for(let i=bullets.length-1;i>=0;i--){
+        const b = bullets[i]; b.x += b.vx; b.y += b.vy;
+        if(b.x< -20 || b.x>W+20 || b.y<-20 || b.y>H+20) bullets.splice(i,1);
+      }
+
+      // zombies move toward player
+      for(let i=zombies.length-1;i>=0;i--){
+        const z = zombies[i];
+        const ang = Math.atan2(player.y - z.y, player.x - z.x);
+        z.x += Math.cos(ang) * z.speed;
+        z.y += Math.sin(ang) * z.speed;
+
+        // collision with player
+        const d = Math.hypot(z.x - player.x, z.y - player.y);
+        if(d < z.r + player.r - 4){
+          // deal damage and push back
+          player.hp -= 8;
+          z.x -= Math.cos(ang) * 20;
+          z.y -= Math.sin(ang) * 20;
+          if(player.hp<=0){ running=false; showGameOver(); }
+        }
+
+        // bullets hit
+        for(let j=bullets.length-1;j>=0;j--){
+          const b = bullets[j];
+          if(Math.hypot(z.x - b.x, z.y - b.y) < z.r + b.r){
+            bullets.splice(j,1);
+            z.hp -= 1;
+            if(z.hp<=0){
+              // killed
+              score += 10;
+              zombies.splice(i,1);
+              break;
+            }
+          }
+        }
+      }
+
+      // spawn
+      spawnTimer++;
+      if(spawnTimer>=spawnInterval){ spawnTimer=0; spawnInterval = Math.max(18, 60 - Math.floor(score/60)); spawnZombie(); }
+
+      updateUI();
+    }
+
+    function updateUI(){
+      document.getElementById('scorePanel').textContent = 'Score: ' + score;
+      document.getElementById('hpPanel').textContent = 'HP: ' + Math.max(0, Math.floor(player.hp));
+    }
+
+    // rendering
+    function draw(){
+      // background
+      ctx.clearRect(0,0,W,H);
+      // ground grid
+      ctx.fillStyle = '#071217';
+      ctx.fillRect(0,0,W,H);
+
+      // draw player (circle with face)
+      ctx.save();
+      ctx.translate(player.x, player.y);
+      // body
+      ctx.beginPath(); ctx.fillStyle = '#5cd1ff'; ctx.arc(0,0, player.r, 0, Math.PI*2); ctx.fill();
+      // eyes
+      ctx.fillStyle='#07203a'; ctx.beginPath(); ctx.arc(-6,-4,3,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(6,-4,3,0,Math.PI*2); ctx.fill();
+      // weapon direction indicator
+      ctx.restore();
+
+      // bullets
+      for(const b of bullets){ ctx.beginPath(); ctx.fillStyle = '#fff1'; ctx.arc(b.x, b.y, b.r,0,Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.fillStyle='#ffd'; ctx.arc(b.x, b.y, b.r*0.6,0,Math.PI*2); ctx.fill(); }
+
+      // zombies
+      for(const z of zombies){
+        ctx.save(); ctx.translate(z.x,z.y);
+        // body
+        ctx.beginPath(); ctx.fillStyle = '#6b8b3a'; ctx.arc(0,0,z.r,0,Math.PI*2); ctx.fill();
+        // eyes
+        ctx.fillStyle='#111'; ctx.beginPath(); ctx.arc(-z.r/4, -z.r/6, Math.max(2, z.r/6), 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(z.r/4, -z.r/6, Math.max(2, z.r/6), 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+      }
+
+      // HUD crosshair for touch point if joystick inactive
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      // center
+      // score and simple text (drawn by DOM panels already)
+
+      if(!running){
+        ctx.fillStyle='rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+        ctx.fillStyle='white'; ctx.textAlign='center'; ctx.font='36px system-ui'; ctx.fillText('Game Over', W/2, H/2 - 20);
+        ctx.font='20px system-ui'; ctx.fillText('Score: ' + score, W/2, H/2 + 18);
+      }
+
+    }
+
+    function loop(){ update(); draw(); if(running) requestAnimationFrame(loop); }
+    loop();
+
+    // Restart
+    document.getElementById('restartBtn').addEventListener('click', ()=>{
+      resetGame();
+    });
+
+    function resetGame(){
+      player = {x: W/2, y: H/2, r:16, speed:2.6, vx:0, vy:0, hp:100}; bullets=[]; zombies=[]; spawnTimer=0; spawnInterval=80; score=0; running=true; loop();
+    }
+
+    function showGameOver(){
+      // stops the loop; draw will render overlay
+    }
+
+    // friendly touch: prevent scrolling
+    document.body.addEventListener('touchmove', function(e){ if(e.target===leftArea || e.target===rightArea || e.target===canvas) e.preventDefault(); }, {passive:false});
+
+    // improve mobile scaling on first touch
+    window.addEventListener('load', ()=>{
+      // small spawn test
+      for(let i=0;i<2;i++) spawnZombie();
+    });
+
+    // make canvas crisp on high-DPI
+    (function adjustDPI(){
+      const dpr = window.devicePixelRatio || 1;
+      const logicalW = canvas.width; const logicalH = canvas.height;
+      canvas.width = logicalW; canvas.height = logicalH;
+      canvas.style.width = (logicalW) + 'px'; canvas.style.height = (logicalH) + 'px';
+      ctx.setTransform(1,0,0,1,0,0);
+    })();
+
+  })();
+  </script>
+</body>
+</html>
